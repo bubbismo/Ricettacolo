@@ -34,6 +34,8 @@
   let imageUrl = $state('')
   let imageBusy = $state(false)
   let imageBroken = $state(false)
+  /** il testo (preparazione) sta in alto, vicino al titolo, quando la ricetta ne ha già uno o viene da un'importazione */
+  let textFirst = $state(false)
   let imageMsg = $state('')
   let importing = $state(false)
   let importMsg = $state('')
@@ -68,6 +70,7 @@
       imageUrl = shared.imageUrl ?? ''
       store.shareDraft = null
     }
+    textFirst = !!content.ocrText
     photos = item ? [{ id: item.photoId, inboxId: item.id }] : content.photoIds.map((pid) => ({ id: pid }))
     initial = snapshot()
     ready = true
@@ -196,7 +199,7 @@
       if (!content.title.trim() && d.title) { content.title = d.title; filled.push('titolo') }
       if (!content.source.trim() && d.source) { content.source = d.source; filled.push('provenienza') }
       if (!content.mainIngredients.trim() && d.mainIngredients) { content.mainIngredients = d.mainIngredients; filled.push('ingredienti') }
-      if (!content.ocrText && d.text) { content.ocrText = d.text; filled.push('testo della ricetta') }
+      if (!content.ocrText && d.text) { content.ocrText = d.text; textFirst = true; filled.push('testo della ricetta') }
       if (!content.notes.trim() && d.notes) { content.notes = d.notes; filled.push('porzioni e tempi') }
       if (res.recipe.image) { imageUrl = res.recipe.image; imageBroken = false; imageMsg = '' }
       importMsg = filled.length
@@ -251,6 +254,7 @@
     if (!content.title.trim()) { error = 'Dai un titolo alla ricetta.'; return }
     normalizeLink()
     if (linkMsg && content.link.trim()) { error = linkMsg; return }
+    if (imageUrl && importConfig.enabled && photos.length === 0 && !confirm('Non hai salvato la foto della pagina: la ricetta resterà senza foto. Salvare lo stesso?')) return
     saving = true
     try {
       const saved = await commitRecipe({
@@ -286,19 +290,35 @@
   {#if !ready}
     <p class="hint">{error || 'Caricamento…'}</p>
   {:else}
+    {#snippet ocrField()}
+    <div class="field">
+      <label for="ocr">Testo della ricetta (facoltativo)</label>
+      <p class="hint" style="margin:0 0 8px">Per pagine <b>stampate</b>, screenshot e PDF. Non funziona con lo scritto a mano. Il testo serve per cercare e per la lettura a voce.</p>
+      {#if ocrBusy}
+        <div class="banner" role="status">{ocrLabel}
+          <progress value={ocrFraction} max="1" style="width:100%"></progress>
+          <button class="btn" onclick={() => ocrAbort?.abort()}>Annulla</button>
+        </div>
+      {:else}
+        <button type="button" class="btn block" disabled={photos.length === 0 || busy > 0} onclick={runOcr}>🔍 Leggi il testo dalle foto</button>
+      {/if}
+      {#if ocrMsg}<p class="hint" role="status">{ocrMsg}</p>{/if}
+      <textarea id="ocr" class="input" style="margin-top:8px;min-height:140px" placeholder="Qui compare il testo letto: puoi correggerlo o scriverlo tu"
+        value={content.ocrText ?? ''} oninput={(e) => (content.ocrText = e.currentTarget.value || null)}></textarea>
+    </div>
+    {/snippet}
     {#if notice}<p class="banner" class:warn={notice.kind === 'warn'} role="status">{notice.kind === 'ok' ? '📥 ' : '⚠️ '}{notice.text}</p>{/if}
     {#if imageUrl && importConfig.enabled}
       <div class="card imgcard">
+        <strong>📷 La pagina ha una foto</strong>
         {#if imageBroken}
           <div class="noprev">Anteprima non disponibile (il sito non la mostra qui), ma puoi provare a salvare la foto.</div>
         {:else}
           <img src={imageUrl} alt="Anteprima della foto della pagina" referrerpolicy="no-referrer" loading="lazy" onerror={() => (imageBroken = true)} />
         {/if}
-        <div class="row">
-          <button class="btn" disabled={imageBusy} onclick={saveRemoteImage}>{imageBusy ? 'Scarico…' : '📷 Salva la foto'}</button>
-          <button class="btn" onclick={() => (imageUrl = '')}>Nascondi</button>
-        </div>
-        <p class="hint" style="margin:6px 0 0">È solo un'anteprima dal sito: la foto viene scaricata solo se tocchi «Salva la foto».</p>
+        <button class="btn primary block" disabled={imageBusy} onclick={saveRemoteImage}>{imageBusy ? 'Scarico la foto…' : '📷 Salva la foto nella ricetta'}</button>
+        <button class="btn block" style="margin-top:8px;min-height:44px" onclick={() => (imageUrl = '')}>Non mi serve</button>
+        <p class="hint" style="margin:8px 0 0">Per ora è solo un'anteprima dal sito: la foto viene scaricata solo se tocchi il pulsante.</p>
       </div>
     {/if}
     {#if imageMsg}<p class="hint" role="status">{imageMsg}</p>{/if}
@@ -350,6 +370,7 @@
       <label for="source">Da chi / provenienza</label>
       <input id="source" class="input" placeholder="es. ricetta della nonna Maria" bind:value={content.source} autocomplete="off" />
     </div>
+    {#if textFirst}{@render ocrField()}{/if}
     <div class="field">
       <label for="link">Link (se viene dal web)</label>
       <div class="row" style="flex-wrap:nowrap">
@@ -413,21 +434,7 @@
       <label for="notes">Note</label>
       <textarea id="notes" class="input" placeholder="es. meno zucchero, cuocere dieci minuti in più" bind:value={content.notes}></textarea>
     </div>
-    <div class="field">
-      <label for="ocr">Testo della ricetta (facoltativo)</label>
-      <p class="hint" style="margin:0 0 8px">Per pagine <b>stampate</b>, screenshot e PDF. Non funziona con lo scritto a mano. Il testo serve per cercare e per la lettura a voce.</p>
-      {#if ocrBusy}
-        <div class="banner" role="status">{ocrLabel}
-          <progress value={ocrFraction} max="1" style="width:100%"></progress>
-          <button class="btn" onclick={() => ocrAbort?.abort()}>Annulla</button>
-        </div>
-      {:else}
-        <button type="button" class="btn block" disabled={photos.length === 0 || busy > 0} onclick={runOcr}>🔍 Leggi il testo dalle foto</button>
-      {/if}
-      {#if ocrMsg}<p class="hint" role="status">{ocrMsg}</p>{/if}
-      <textarea id="ocr" class="input" style="margin-top:8px;min-height:140px" placeholder="Qui compare il testo letto: puoi correggerlo o scriverlo tu"
-        value={content.ocrText ?? ''} oninput={(e) => (content.ocrText = e.currentTarget.value || null)}></textarea>
-    </div>
+    {#if !textFirst}{@render ocrField()}{/if}
 
     <div class="field">
       <label for="cooked">Ultima volta cucinata</label>
@@ -462,6 +469,8 @@
   .pth img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .pact { display: flex; flex-direction: column; gap: 8px; justify-content: center; flex: 1; min-width: 0; }
   .pn { font-weight: 700; }
+  .imgcard { border: 2px solid var(--accent); }
+  .imgcard strong { display: block; margin-bottom: 8px; }
   .imgcard img { width: 100%; max-height: 220px; object-fit: cover; border-radius: 10px; display: block; margin-bottom: 8px; background: var(--line); }
   .noprev { background: var(--line); border-radius: 10px; padding: 14px; font-size: 15px; color: var(--muted); margin-bottom: 8px; }
   .banner.warn { background: var(--warn-bg); }

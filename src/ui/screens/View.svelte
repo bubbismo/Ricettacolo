@@ -98,7 +98,7 @@
       <div class="card">
         <span class="lbl">Testo della ricetta</span>
         <SpeechPlayer text={r.ocrText} />
-        <details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Mostra il testo</summary><pre class="txt">{r.ocrText}</pre></details>
+        <details open style="margin-top:10px"><summary class="hint" style="cursor:pointer">Testo e preparazione</summary><pre class="txt">{r.ocrText}</pre></details>
       </div>
     {/if}
 
