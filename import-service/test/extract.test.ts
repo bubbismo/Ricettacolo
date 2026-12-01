@@ -115,6 +115,37 @@ describe('JSON-LD', () => {
   })
 })
 
+describe('rimandi @id (blog WordPress / Yoast)', () => {
+  const graph = (recipe: Record<string, unknown>) => ld({ '@context': 'https://schema.org', '@graph': [
+    { '@type': 'ImageObject', '@id': 'https://blog.it/torta/#primaryimage', url: 'https://blog.it/wp-content/torta.jpg' },
+    { '@type': 'HowTo', '@id': 'https://blog.it/torta/#howto', step: [{ '@id': 'https://blog.it/torta/#s1' }, { '@id': 'https://blog.it/torta/#s2' }] },
+    { '@type': 'HowToStep', '@id': 'https://blog.it/torta/#s1', text: 'Mescola.' },
+    { '@type': 'HowToStep', '@id': 'https://blog.it/torta/#s2', text: 'Inforna.' },
+    { '@type': 'Recipe', name: 'Torta', recipeIngredient: ['3 uova'], ...recipe },
+  ] })
+  it('immagine e passaggi indicati con un rimando si ritrovano', () => {
+    const r = recipeFromJsonLd([graph({ image: { '@id': 'https://blog.it/torta/#primaryimage' }, recipeInstructions: [{ '@id': 'https://blog.it/torta/#s1' }, { '@id': 'https://blog.it/torta/#s2' }] })], 'https://blog.it/torta/')!
+    expect(r.image).toBe('https://blog.it/wp-content/torta.jpg')
+    expect(r.steps).toEqual(['Mescola.', 'Inforna.'])
+  })
+  it('rimando a un blocco HowTo che contiene i passaggi', () => {
+    const r = recipeFromJsonLd([graph({ recipeInstructions: { '@id': 'https://blog.it/torta/#howto' } })], 'https://blog.it/torta/')!
+    expect(r.steps).toEqual(['Mescola.', 'Inforna.'])
+  })
+  it('un rimando che non si trova NON diventa un\'immagine (era il difetto: usciva l\'indirizzo della pagina)', () => {
+    const r = recipeFromJsonLd([ld({ '@type': 'Recipe', name: 'X', recipeIngredient: ['a'], image: { '@id': 'https://blog.it/x/#primaryimage' } })], 'https://blog.it/x/')!
+    expect(r.image).toBeNull()
+  })
+  it('senza immagine nella ricetta si usa quella della pagina (og:image)', () => {
+    const b = buildResult(collected({ jsonLd: [ld({ '@type': 'Recipe', name: 'X', recipeIngredient: ['a'], image: { '@id': '#nulla' } })], og: { image: 'https://blog.it/og.jpg' } }), 'https://blog.it/x/')
+    expect('recipe' in b && b.recipe.image).toBe('https://blog.it/og.jpg')
+  })
+  it('rimandi circolari non mandano in loop', () => {
+    const cyc = ld({ '@graph': [{ '@id': '#a', '@type': 'HowToSection', name: 'A', itemListElement: [{ '@id': '#a' }] }, { '@type': 'Recipe', name: 'C', recipeIngredient: ['x'], recipeInstructions: { '@id': '#a' } }] })
+    expect(() => recipeFromJsonLd([cyc], URL_)).not.toThrow()
+  })
+})
+
 describe('microdata', () => {
   it('ricostruisce la ricetta dalle voci raccolte', () => {
     const r = recipeFromMicrodata([

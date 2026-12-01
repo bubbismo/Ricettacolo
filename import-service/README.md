@@ -97,7 +97,7 @@ Non si perde nulla in nessun caso: una ricetta importata è già copiata per int
 ## Sviluppo e prove
 
 ```bash
-npm test        # 57 prove: estrazione, sicurezza, e il Worker vero eseguito in locale (Miniflare) con pagine di prova
+npm test        # 62 prove: estrazione, sicurezza, e il Worker vero eseguito in locale (Miniflare) con pagine di prova
 npm run check   # controllo dei tipi
 npm run dev     # il Worker in locale (wrangler dev)
 ```

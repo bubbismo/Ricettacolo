@@ -67,9 +67,40 @@ function typesOf(o: Obj): string[] {
 }
 const isRecipe = (o: Obj) => typesOf(o).some((t) => /(^|[/#:])Recipe$/i.test(t))
 
-function listOf(x: unknown): string[] {
+/**
+ * Molti siti (blog WordPress con Yoast e simili) non scrivono immagine e passaggi dentro la ricetta ma li indicano
+ * con un rimando: {"@id": "…#primaryimage"} che punta a un altro blocco della stessa pagina. Qui si seguono.
+ */
+type Index = Map<string, Obj>
+
+function buildIndex(roots: unknown[]): Index {
+  const idx: Index = new Map()
+  const walk = (n: unknown, d: number) => {
+    if (d > 8) return
+    if (Array.isArray(n)) { n.forEach((x) => walk(x, d + 1)); return }
+    if (!isObj(n)) return
+    const id = n['@id']
+    // un blocco "vero" ha altre proprietà oltre all'@id (un semplice rimando ha solo quello)
+    if (typeof id === 'string' && Object.keys(n).length > 1) {
+      const old = idx.get(id)
+      if (!old || Object.keys(n).length > Object.keys(old).length) idx.set(id, n)
+    }
+    for (const v of Object.values(n)) if (typeof v === 'object' && v !== null) walk(v, d + 1)
+  }
+  roots.forEach((r) => walk(r, 0))
+  return idx
+}
+
+/** Se `v` è solo un rimando ({"@id": …}) restituisce il blocco a cui punta; altrimenti `v` com'è. */
+function deref(v: unknown, idx?: Index): unknown {
+  if (idx && isObj(v) && typeof v['@id'] === 'string' && Object.keys(v).length === 1) return idx.get(v['@id']) ?? v
+  return v
+}
+
+function listOf(x: unknown, idx?: Index): string[] {
   const out: string[] = []
-  const walk = (v: unknown, d: number) => {
+  const walk = (v0: unknown, d: number) => {
+    const v = deref(v0, idx)
     if (d > 4 || v == null) return
     if (typeof v === 'string' || typeof v === 'number') { for (const l of cleanText(v).split('\n')) if (l.trim()) out.push(l.trim()) }
     else if (Array.isArray(v)) v.forEach((i) => walk(i, d + 1))
@@ -80,9 +111,10 @@ function listOf(x: unknown): string[] {
 }
 
 /** Passaggi da qualunque forma: testo, elenco di testi, HowToStep, HowToSection annidate, ItemList. */
-export function stepsOf(x: unknown): string[] {
+export function stepsOf(x: unknown, idx?: Index): string[] {
   const out: string[] = []
-  const walk = (v: unknown, d: number) => {
+  const walk = (v0: unknown, d: number) => {
+    const v = deref(v0, idx)
     if (d > 6 || v == null) return
     if (typeof v === 'string') {
       for (const line of cleanText(v).split('\n')) {
@@ -107,8 +139,9 @@ export function stepsOf(x: unknown): string[] {
   return out
 }
 
-function resolveImage(v: unknown, pageUrl: string): string | null {
-  const walk = (x: unknown, d: number): string | null => {
+function resolveImage(v: unknown, pageUrl: string, idx?: Index): string | null {
+  const walk = (x0: unknown, d: number): string | null => {
+    const x = deref(x0, idx)
     if (d > 3 || x == null) return null
     if (typeof x === 'string') {
       try {
@@ -117,7 +150,7 @@ function resolveImage(v: unknown, pageUrl: string): string | null {
       } catch { return null }
     }
     if (Array.isArray(x)) { for (const i of x) { const r = walk(i, d + 1); if (r) return r } return null }
-    if (isObj(x)) return walk(x.url ?? x.contentUrl ?? x['@id'], d + 1)
+    if (isObj(x)) return walk(x.url ?? x.contentUrl ?? x.thumbnailUrl, d + 1)
     return null
   }
   return walk(v, 0)
@@ -157,20 +190,22 @@ const usable = (r: Partial_) => r.ingredients.length > 0 || r.steps.length > 0
 
 export function recipeFromJsonLd(blocks: string[], pageUrl: string): Partial_ | null {
   const found: Obj[] = []
-  for (const b of blocks) for (const j of parseBlock(b)) findRecipes(j, found)
+  const roots: unknown[] = []
+  for (const b of blocks) for (const j of parseBlock(b)) { roots.push(j); findRecipes(j, found) }
+  const idx = buildIndex(roots)
   let best: Partial_ | null = null
   let bestScore = -1
   for (const o of found) {
     const publisher = isObj(o.publisher) ? cleanText(o.publisher.name) : ''
     const r: Partial_ = {
       title: cleanText(o.name ?? o.headline),
-      ingredients: listOf(o.recipeIngredient ?? o.ingredients),
-      steps: stepsOf(o.recipeInstructions),
+      ingredients: listOf(o.recipeIngredient ?? o.ingredients, idx),
+      steps: stepsOf(o.recipeInstructions, idx),
       servings: parseYield(o.recipeYield),
       prepMinutes: parseDuration(o.prepTime),
       cookMinutes: parseDuration(o.cookTime),
       totalMinutes: parseDuration(o.totalTime),
-      image: resolveImage(o.image, pageUrl),
+      image: resolveImage(o.image, pageUrl, idx),
       site: publisher || undefined,
     }
     const score = (r.ingredients.length ? 2 : 0) + (r.steps.length ? 2 : 0) + (r.title ? 1 : 0)
